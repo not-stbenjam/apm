@@ -367,3 +367,95 @@ class TestParseMarketplaceJson:
         data = {"name": "Test", "metadata": {"version": "1.0"}, "plugins": []}
         manifest = parse_marketplace_json(data)
         assert manifest.plugin_root == ""
+
+
+class TestMarketplacePluginServerConfigs:
+    """Test parsing of mcpServers and lspServers from marketplace.json."""
+
+    def test_mcp_servers_parsed(self):
+        """mcpServers from plugin entry are captured."""
+        from apm_cli.marketplace.models import parse_marketplace_json
+
+        data = {
+            "name": "test-marketplace",
+            "plugins": [
+                {
+                    "name": "test-plugin",
+                    "source": "./plugins/test",
+                    "mcpServers": {
+                        "my-server": {"command": "my-cmd", "args": ["--test"]}
+                    },
+                }
+            ],
+        }
+        manifest = parse_marketplace_json(data, "test")
+        plugin = manifest.find_plugin("test-plugin")
+        assert plugin is not None
+        assert plugin.mcp_servers == {"my-server": {"command": "my-cmd", "args": ["--test"]}}
+        assert plugin.lsp_servers is None
+
+    def test_lsp_servers_parsed(self):
+        """lspServers from plugin entry are captured."""
+        from apm_cli.marketplace.models import parse_marketplace_json
+
+        data = {
+            "name": "test-marketplace",
+            "plugins": [
+                {
+                    "name": "test-plugin",
+                    "source": "./plugins/test",
+                    "lspServers": {
+                        "gopls": {"command": "gopls", "extensionToLanguage": {".go": "go"}}
+                    },
+                }
+            ],
+        }
+        manifest = parse_marketplace_json(data, "test")
+        plugin = manifest.find_plugin("test-plugin")
+        assert plugin is not None
+        assert plugin.lsp_servers == {
+            "gopls": {"command": "gopls", "extensionToLanguage": {".go": "go"}}
+        }
+        assert plugin.mcp_servers is None
+
+    def test_both_servers_parsed(self):
+        """Both mcpServers and lspServers can be parsed."""
+        from apm_cli.marketplace.models import parse_marketplace_json
+
+        data = {
+            "name": "test-marketplace",
+            "plugins": [
+                {
+                    "name": "test-plugin",
+                    "source": "./plugins/test",
+                    "mcpServers": {"mcp": {"command": "mcp"}},
+                    "lspServers": {"lsp": {"command": "lsp", "extensionToLanguage": {}}},
+                }
+            ],
+        }
+        manifest = parse_marketplace_json(data, "test")
+        plugin = manifest.find_plugin("test-plugin")
+        assert plugin is not None
+        assert plugin.mcp_servers == {"mcp": {"command": "mcp"}}
+        assert plugin.lsp_servers == {"lsp": {"command": "lsp", "extensionToLanguage": {}}}
+
+    def test_non_dict_servers_ignored(self):
+        """Non-dict mcpServers/lspServers are ignored (not stored)."""
+        from apm_cli.marketplace.models import parse_marketplace_json
+
+        data = {
+            "name": "test-marketplace",
+            "plugins": [
+                {
+                    "name": "test-plugin",
+                    "source": "./plugins/test",
+                    "mcpServers": "not-a-dict",
+                    "lspServers": ["also", "not", "a", "dict"],
+                }
+            ],
+        }
+        manifest = parse_marketplace_json(data, "test")
+        plugin = manifest.find_plugin("test-plugin")
+        assert plugin is not None
+        assert plugin.mcp_servers is None
+        assert plugin.lsp_servers is None

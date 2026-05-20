@@ -401,13 +401,18 @@ def _resolve_package_references(
                         auth_resolver=auth_resolver,
                         warning_handler=warning_handler,
                     )
-                    canonical_str, _resolved_plugin = resolution
+                    canonical_str, resolved_plugin = resolution
                     if logger:
                         logger.verbose_detail(f"    Resolved to: {canonical_str}")
                     marketplace_provenance = {
                         "discovered_via": marketplace_name,
                         "marketplace_plugin_name": plugin_name,
                     }
+                    # Capture inline server configs from marketplace.json for materialization
+                    if resolved_plugin.mcp_servers:
+                        marketplace_provenance["mcp_servers"] = resolved_plugin.mcp_servers
+                    if resolved_plugin.lsp_servers:
+                        marketplace_provenance["lsp_servers"] = resolved_plugin.lsp_servers
                     package = canonical_str
                     marketplace_dep_ref = getattr(resolution, "dependency_reference", None)
                     _risk = getattr(resolution, "cross_repo_misconfig_risk", None)

@@ -20,6 +20,66 @@ from apm_cli.install.services import integrate_package_primitives
 from apm_cli.install.sources import DependencySource, Materialization
 
 
+def _materialize_marketplace_servers(
+    source: DependencySource,
+    materialization: Materialization,
+) -> None:
+    """Write .mcp.json and .lsp.json files from marketplace.json server configs.
+
+    When a marketplace plugin defines mcpServers or lspServers inline in
+    marketplace.json (rather than in the plugin directory itself), those
+    configs need to be materialized to the plugin directory after download
+    so the plugin parser can discover them.
+    """
+    import json
+
+    ctx = source.ctx
+    dep_ref = source.dep_ref
+    install_path = materialization.install_path
+
+    if not ctx.marketplace_provenance:
+        return
+
+    # Look up by identity (same key used when storing provenance)
+    identity = dep_ref.get_identity()
+    provenance = ctx.marketplace_provenance.get(identity)
+    if not provenance:
+        return
+
+    mcp_servers = provenance.get("mcp_servers")
+    lsp_servers = provenance.get("lsp_servers")
+
+    if not mcp_servers and not lsp_servers:
+        return
+
+    if not install_path.exists():
+        return
+
+    # Write .mcp.json if we have MCP servers
+    if mcp_servers:
+        mcp_path = install_path / ".mcp.json"
+        if not mcp_path.exists():
+            try:
+                mcp_path.write_text(json.dumps({"mcpServers": mcp_servers}, indent=2))
+                if ctx.logger:
+                    ctx.logger.verbose_detail("  Materialized .mcp.json from marketplace config")
+            except OSError as e:
+                if ctx.logger:
+                    ctx.logger.warning(f"Failed to write {mcp_path}: {e}")
+
+    # Write .lsp.json if we have LSP servers
+    if lsp_servers:
+        lsp_path = install_path / ".lsp.json"
+        if not lsp_path.exists():
+            try:
+                lsp_path.write_text(json.dumps(lsp_servers, indent=2))
+                if ctx.logger:
+                    ctx.logger.verbose_detail("  Materialized .lsp.json from marketplace config")
+            except OSError as e:
+                if ctx.logger:
+                    ctx.logger.warning(f"Failed to write {lsp_path}: {e}")
+
+
 def run_integration_template(
     source: DependencySource,
 ) -> dict[str, int] | None:
@@ -31,6 +91,10 @@ def run_integration_template(
     materialization = source.acquire()
     if materialization is None:
         return None
+
+    # Materialize marketplace server configs before integration
+    # (must happen before plugin parser runs so it can discover them)
+    _materialize_marketplace_servers(source, materialization)
 
     return _integrate_materialization(source, materialization)
 

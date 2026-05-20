@@ -63,6 +63,8 @@ class MarketplacePlugin:
     version: str = ""
     tags: tuple[str, ...] = ()
     source_marketplace: str = ""  # Populated during resolution
+    mcp_servers: dict[str, Any] | None = None  # Inline mcpServers from marketplace.json
+    lsp_servers: dict[str, Any] | None = None  # Inline lspServers from marketplace.json
 
     def matches_query(self, query: str) -> bool:
         """Return True if the plugin matches a search query (case-insensitive)."""
@@ -160,6 +162,18 @@ def _parse_plugin_entry(entry: dict[str, Any], source_name: str) -> MarketplaceP
         logger.debug("Plugin '%s' has no source or repository field", name)
         return None
 
+    # Parse inline server configs (mcpServers and lspServers)
+    mcp_servers: dict[str, Any] | None = None
+    lsp_servers: dict[str, Any] | None = None
+
+    raw_mcp = entry.get("mcpServers")
+    if isinstance(raw_mcp, dict):
+        mcp_servers = raw_mcp
+
+    raw_lsp = entry.get("lspServers")
+    if isinstance(raw_lsp, dict):
+        lsp_servers = raw_lsp
+
     return MarketplacePlugin(
         name=name,
         source=source,
@@ -167,6 +181,8 @@ def _parse_plugin_entry(entry: dict[str, Any], source_name: str) -> MarketplaceP
         version=version,
         tags=tags,
         source_marketplace=source_name,
+        mcp_servers=mcp_servers,
+        lsp_servers=lsp_servers,
     )
 
 
