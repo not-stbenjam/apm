@@ -138,6 +138,26 @@ class InstallService:
         manifest_deps = list(request.apm_package.get_apm_dependencies())
         manifest_deps.extend(request.apm_package.get_dev_apm_dependencies())
 
+        from apm_cli.collections import (
+            is_local_collection,
+            parse_collection_file,
+            resolve_local_collection_path,
+        )
+
+        _base = Path(manifest_path) if manifest_path else Path(".")
+        if _base.is_file():
+            _base = _base.parent
+        for entry in request.apm_package.get_collection_entries():
+            if is_local_collection(entry):
+                try:
+                    resolved = resolve_local_collection_path(entry, _base)
+                    coll = parse_collection_file(resolved, entry=entry)
+                    manifest_deps.extend(coll.apm_dependencies)
+                except (FileNotFoundError, ValueError) as e:
+                    raise FrozenInstallError(
+                        f"--frozen: collection '{entry}' could not be resolved: {e}",
+                    ) from e
+
         satisfied, reasons = lockfile_satisfies_manifest(lockfile, manifest_deps)
         if not satisfied:
             raise FrozenInstallError(

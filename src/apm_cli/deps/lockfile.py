@@ -226,6 +226,43 @@ class LockedDependency:
 
 
 @dataclass
+class LockedCollection:
+    """A resolved collection reference with optional git pinning."""
+
+    entry: str
+    name: str
+    repo_url: str | None = None
+    resolved_commit: str | None = None
+    resolved_ref: str | None = None
+    packages: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to dict for YAML output."""
+        result: dict[str, Any] = {"entry": self.entry, "name": self.name}
+        if self.repo_url:
+            result["repo_url"] = self.repo_url
+        if self.resolved_commit:
+            result["resolved_commit"] = self.resolved_commit
+        if self.resolved_ref:
+            result["resolved_ref"] = self.resolved_ref
+        if self.packages:
+            result["packages"] = sorted(self.packages)
+        return result
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "LockedCollection":
+        """Deserialize from dict."""
+        return cls(
+            entry=data["entry"],
+            name=data.get("name", ""),
+            repo_url=data.get("repo_url"),
+            resolved_commit=data.get("resolved_commit"),
+            resolved_ref=data.get("resolved_ref"),
+            packages=list(data.get("packages", [])),
+        )
+
+
+@dataclass
 class LockFile:
     """APM lock file for reproducible dependency resolution."""
 
@@ -237,6 +274,7 @@ class LockFile:
     mcp_configs: dict[str, dict] = field(default_factory=dict)
     local_deployed_files: list[str] = field(default_factory=list)
     local_deployed_file_hashes: dict[str, str] = field(default_factory=dict)
+    collections: list[LockedCollection] = field(default_factory=list)
 
     def add_dependency(self, dep: LockedDependency) -> None:
         """Add a dependency to the lock file."""
@@ -283,6 +321,8 @@ class LockFile:
                 data["local_deployed_file_hashes"] = dict(
                     sorted(self.local_deployed_file_hashes.items())
                 )
+            if self.collections:
+                data["collections"] = [c.to_dict() for c in self.collections]
             from ..utils.yaml_io import yaml_to_str
 
             return yaml_to_str(data)
@@ -309,6 +349,8 @@ class LockFile:
         lock.mcp_configs = dict(data.get("mcp_configs") or {})
         lock.local_deployed_files = list(data.get("local_deployed_files", []))
         lock.local_deployed_file_hashes = dict(data.get("local_deployed_file_hashes") or {})
+        for coll_data in data.get("collections", []):
+            lock.collections.append(LockedCollection.from_dict(coll_data))
         # Synthesize a virtual self-entry representing the project's own
         # local content. This unifies traversal across "real" dependencies
         # and the local package, without changing the on-disk YAML shape.
@@ -456,7 +498,11 @@ class LockFile:
             return False
         # Issue #887: include hash dict in equivalence so post-install
         # hash updates persist even when the file list is unchanged.
-        if dict(self.local_deployed_file_hashes) != dict(other.local_deployed_file_hashes):  # noqa: SIM103
+        if dict(self.local_deployed_file_hashes) != dict(other.local_deployed_file_hashes):
+            return False
+        self_colls = [c.to_dict() for c in self.collections]
+        other_colls = [c.to_dict() for c in other.collections]
+        if self_colls != other_colls:  # noqa: SIM103
             return False
         return True
 

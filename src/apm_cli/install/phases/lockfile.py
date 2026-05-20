@@ -101,6 +101,8 @@ class LockfileBuilder:
             # Skip merge entirely when update_refs is set -- stale entries must not survive.
             self._merge_existing(lockfile)
 
+            self._attach_collections(lockfile)
+
             lockfile_path = get_lockfile_path(self.ctx.apm_dir)
 
             # When installing a subset of packages (apm install <pkg>),
@@ -168,6 +170,22 @@ class LockfileBuilder:
                         "marketplace_plugin_name"
                     )
 
+    def _attach_collections(self, lockfile: LockFile) -> None:
+        """Populate ``lockfile.collections`` from ``ctx.collection_dep_map``."""
+        if not self.ctx.collection_dep_map:
+            return
+        from apm_cli.deps.lockfile import LockedCollection
+
+        for entry, (name, dep_keys) in self.ctx.collection_dep_map.items():
+            installed_keys = [k for k in dep_keys if k in lockfile.dependencies]
+            lockfile.collections.append(
+                LockedCollection(
+                    entry=entry,
+                    name=name,
+                    packages=installed_keys,
+                )
+            )
+
     def _merge_existing(self, lockfile: LockFile) -> None:
         if self.ctx.existing_lockfile and not self.ctx.update_refs:
             for dep_key, dep in self.ctx.existing_lockfile.dependencies.items():
@@ -186,6 +204,7 @@ class LockfileBuilder:
             if existing:
                 for key, dep in lockfile.dependencies.items():  # noqa: B007
                     existing.add_dependency(dep)
+                existing.collections = lockfile.collections
                 lockfile = existing
         return lockfile
 

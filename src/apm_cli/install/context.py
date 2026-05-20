@@ -165,3 +165,9 @@ class InstallContext:
     # Legacy skill paths opt-out (convergence §3)
     # ------------------------------------------------------------------
     legacy_skill_paths: bool = False  # --legacy-skill-paths flag or APM_LEGACY_SKILL_PATHS env
+
+    # ------------------------------------------------------------------
+    # Collections
+    # ------------------------------------------------------------------
+    # Maps collection entry -> (name, list of dep identity keys it contributed)
+    collection_dep_map: dict[str, tuple[str, list[str]]] = field(default_factory=dict)

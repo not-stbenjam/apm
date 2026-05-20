@@ -309,7 +309,40 @@ def run_install_pipeline(  # noqa: PLR0913, RUF100
 
     apm_deps = apm_package.get_apm_dependencies()
     dev_apm_deps = apm_package.get_dev_apm_dependencies()
-    all_apm_deps = apm_deps + dev_apm_deps
+
+    # Expand local collection dependencies before building all_apm_deps.
+    # Git-based collections are expanded during the resolve phase where
+    # the downloader is available.
+    collection_apm_deps: builtins.list = []
+    collection_dep_map: builtins.dict = {}
+    if apm_package.get_collection_entries():
+        from ..collections import (
+            is_local_collection,
+            parse_collection_file,
+            resolve_local_collection_path,
+        )
+
+        _base = apm_package.package_path or get_deploy_root(scope)
+        for entry in apm_package.get_collection_entries():
+            if is_local_collection(entry):
+                try:
+                    resolved = resolve_local_collection_path(entry, _base)
+                    coll = parse_collection_file(resolved, entry=entry)
+                    collection_apm_deps.extend(coll.apm_dependencies)
+                    collection_dep_map[entry] = (
+                        coll.name,
+                        [d.get_identity() for d in coll.apm_dependencies],
+                    )
+                except (FileNotFoundError, ValueError) as exc:
+                    if logger:
+                        logger.error(str(exc))
+                    sys.exit(1)
+
+    # Deduplicate: direct deps win over collection deps
+    _direct_keys = builtins.set(d.get_identity() for d in apm_deps + dev_apm_deps)
+    _deduped = [d for d in collection_apm_deps if d.get_identity() not in _direct_keys]
+
+    all_apm_deps = apm_deps + dev_apm_deps + _deduped
 
     project_root = get_deploy_root(scope)
     apm_dir = get_apm_dir(scope)
@@ -376,6 +409,7 @@ def run_install_pipeline(  # noqa: PLR0913, RUF100
         skill_subset_from_cli=skill_subset_from_cli,
         early_lockfile=_early_lockfile,
         legacy_skill_paths=legacy_skill_paths,
+        collection_dep_map=collection_dep_map,
     )
 
     # ------------------------------------------------------------------

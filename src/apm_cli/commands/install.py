@@ -1072,6 +1072,17 @@ def _handle_mcp_install(
         "local-bundle installs; passing --as without a local bundle path is rejected."
     ),
 )
+@click.option(
+    "--collection",
+    "collection_entries",
+    multiple=True,
+    metavar="REF",
+    help=(
+        "Install packages from a collection file (.yml). Accepts local "
+        "paths (~/file.yml, ./file.yml). Adds the reference to apm.yml's "
+        "collections: key. Repeatable."
+    ),
+)
 @click.pass_context
 def install(  # noqa: PLR0913
     ctx,
@@ -1106,6 +1117,7 @@ def install(  # noqa: PLR0913
     refresh,
     legacy_skill_paths,
     alias,
+    collection_entries,
 ):
     """Install APM and MCP dependencies from apm.yml (like npm install).
 
@@ -1397,15 +1409,15 @@ def install(  # noqa: PLR0913
         apm_yml_exists = manifest_path.exists()
 
         # Auto-bootstrap: create minimal apm.yml when packages specified but no apm.yml
-        if not apm_yml_exists and packages:
+        if not apm_yml_exists and (packages or collection_entries):
             # Get current directory name as project name
             project_name = Path.cwd().name if scope is InstallScope.PROJECT else Path.home().name
             config = _get_default_config(project_name)
             _create_minimal_apm_yml(config, target_path=manifest_path)
             logger.success(f"Created {manifest_display}")
 
-        # Error when NO apm.yml AND NO packages
-        if not apm_yml_exists and not packages:
+        # Error when NO apm.yml AND NO packages AND NO collections
+        if not apm_yml_exists and not packages and not collection_entries:
             logger.error(f"No {manifest_display} found")
             if scope is InstallScope.USER:
                 logger.progress("Run 'apm install -g <org/repo>' to auto-create + install")
@@ -1413,6 +1425,19 @@ def install(  # noqa: PLR0913
                 logger.progress("Run 'apm init' to create one, or:")
                 logger.progress("  apm install <org/repo> to auto-create + install")
             sys.exit(1)
+
+        # ------------------------------------------------------------------
+        # --collection: persist collection references to apm.yml
+        # ------------------------------------------------------------------
+        if collection_entries:
+            from ..collections import add_collections_to_manifest
+
+            try:
+                add_collections_to_manifest(collection_entries, manifest_path, dry_run, logger, scope)
+            except (FileNotFoundError, ValueError, OSError) as e:
+                if logger:
+                    logger.error(str(e))
+                sys.exit(1)
 
         # If packages are specified, validate and add them to apm.yml first
         validated_packages = []
@@ -1592,6 +1617,13 @@ def _install_apm_packages(ctx, outcome):
     dev_apm_deps = apm_package.get_dev_apm_dependencies()
     has_any_apm_deps = bool(apm_deps) or bool(dev_apm_deps)
     mcp_deps = apm_package.get_mcp_dependencies()
+
+    from ..collections import expand_collection_mcp_deps
+
+    _coll_mcp = expand_collection_mcp_deps(apm_package)
+    if _coll_mcp:
+        mcp_deps = builtins.list(mcp_deps) + _coll_mcp
+        has_any_apm_deps = True
 
     all_apm_deps = list(apm_deps) + list(dev_apm_deps)
     _check_insecure_dependencies(all_apm_deps, ctx.allow_insecure, logger)

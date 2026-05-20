@@ -106,6 +106,7 @@ class APMPackage:
         None  # Package content type: instructions, skill, hybrid, or prompts
     )
     includes: str | list[str] | None = None  # Include-only manifest: 'auto' or list of repo paths
+    collections: list[str] | None = None  # External collection file references
 
     @classmethod
     def _parse_dependency_dict(cls, raw_deps: dict, label: str = "") -> dict:
@@ -290,6 +291,19 @@ class APMPackage:
             else:
                 targets_value = [str(raw_targets).strip()]
 
+        # Parse collections: list of external collection file paths / git refs
+        collections_value: list[str] | None = None
+        raw_collections = data.get("collections")
+        if raw_collections is not None:
+            if not isinstance(raw_collections, list):
+                raise ValueError(
+                    f"Invalid 'collections' in {apm_yml_path}: expected a list of strings, "
+                    f"got {type(raw_collections).__name__}"
+                )
+            collections_value = [str(c).strip() for c in raw_collections if str(c).strip()]
+            if not collections_value:
+                collections_value = None
+
         result = cls(
             name=data["name"],
             version=data["version"],
@@ -305,6 +319,7 @@ class APMPackage:
             targets=targets_value,
             type=pkg_type,
             includes=includes,
+            collections=collections_value,
         )
         _apm_yml_cache[cache_key] = result
         return result
@@ -343,6 +358,10 @@ class APMPackage:
             for dep in (self.dev_dependencies.get("mcp") or [])
             if isinstance(dep, MCPDependency)
         ]
+
+    def get_collection_entries(self) -> list[str]:
+        """Get list of collection file paths / git references."""
+        return list(self.collections) if self.collections else []
 
 
 @dataclass

@@ -259,7 +259,11 @@ def _run_dep_update(
         _rich_error(f"Failed to parse apm.yml: {e}")
         sys.exit(1)
 
-    if not apm_package.has_apm_dependencies() and not apm_package.get_dev_apm_dependencies():
+    if (
+        not apm_package.has_apm_dependencies()
+        and not apm_package.get_dev_apm_dependencies()
+        and not apm_package.get_collection_entries()
+    ):
         _rich_success("No APM dependencies declared in apm.yml -- nothing to update.")
         return
 
