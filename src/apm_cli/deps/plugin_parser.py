@@ -253,6 +253,9 @@ def _enrich_implicit_marketplace_deps(
             enriched.append(dep)
             continue
         source = plugin_entry.get("source", "")
+        if not isinstance(source, str):
+            enriched.append(dep)
+            continue
         source = source.removeprefix("./")
         if not source:
             _logger.warning(
@@ -269,6 +272,69 @@ def _enrich_implicit_marketplace_deps(
             source,
         )
     return enriched
+
+
+def synthesize_plugin_json_from_marketplace(plugin_path: Path) -> bool:
+    """Create a ``plugin.json`` from marketplace.json when the plugin dir has none.
+
+    Some marketplace plugins store all metadata (name, lspServers, mcpServers,
+    etc.) in the repo-root ``marketplace.json`` rather than in a per-plugin
+    ``plugin.json``.  When the plugin directory contains no recognisable
+    package signals (no plugin.json, apm.yml, SKILL.md, or .claude-plugin/),
+    this function looks up the plugin by directory name in the parent repo's
+    marketplace.json and writes a synthesised ``plugin.json`` so the standard
+    validation / synthesis pipeline can proceed.
+
+    Returns ``True`` if a plugin.json was written, ``False`` otherwise.
+    """
+    if (plugin_path / "plugin.json").exists():
+        return False
+    if (plugin_path / "apm.yml").exists():
+        return False
+    if (plugin_path / "SKILL.md").exists():
+        return False
+    if (plugin_path / ".claude-plugin").is_dir():
+        return False
+
+    mkt_json = _find_marketplace_json(plugin_path)
+    if mkt_json is None:
+        return False
+
+    plugin_name = plugin_path.name
+    plugin_entry: dict[str, Any] | None = None
+    for p in mkt_json.get("plugins", []):
+        source = p.get("source", "")
+        if not isinstance(source, str):
+            continue
+        source = source.removeprefix("./")
+        if source.rstrip("/").rsplit("/", 1)[-1] == plugin_name:
+            plugin_entry = p
+            break
+        if p.get("name") == plugin_name:
+            plugin_entry = p
+            break
+
+    if plugin_entry is None:
+        return False
+
+    manifest: dict[str, Any] = {}
+    for key in (
+        "name", "description", "version", "author",
+        "dependencies", "mcpServers", "lspServers", "strict",
+    ):
+        if key in plugin_entry:
+            manifest[key] = plugin_entry[key]
+
+    if not manifest.get("name"):
+        manifest["name"] = plugin_name
+
+    pj_path = plugin_path / "plugin.json"
+    pj_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    _logger.debug(
+        "Synthesised plugin.json for '%s' from marketplace metadata",
+        plugin_name,
+    )
+    return True
 
 
 def synthesize_apm_yml_from_plugin(plugin_path: Path, manifest: dict[str, Any]) -> Path:

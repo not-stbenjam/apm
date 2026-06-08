@@ -18,6 +18,7 @@ from apm_cli.deps.plugin_parser import (
     normalize_plugin_directory,
     parse_plugin_manifest,
     synthesize_apm_yml_from_plugin,
+    synthesize_plugin_json_from_marketplace,
     validate_plugin_package,
 )
 from apm_cli.utils.helpers import find_plugin_json
@@ -1323,6 +1324,18 @@ class TestEnrichImplicitMarketplaceDeps:
             "acme/other",
         ]
 
+    def test_dict_source_passed_through(self, tmp_path):
+        """When source is a dict (external repo), dep is passed through unchanged."""
+        _make_marketplace_repo(tmp_path, plugins=[
+            {"name": "ext-plugin", "source": {"git": "https://github.com/other/repo"}},
+        ])
+        plugin_dir = tmp_path / "plugins" / "bundle"
+        plugin_dir.mkdir(parents=True)
+
+        dep = {"name": "ext-plugin", "version": "^1.0.0"}
+        result = _enrich_implicit_marketplace_deps([dep], plugin_dir)
+        assert result == [dep]
+
 
 class TestSynthesizeWithImplicitDeps:
     """Integration: synthesize_apm_yml_from_plugin handles implicit marketplace deps."""
@@ -1346,3 +1359,144 @@ class TestSynthesizeWithImplicitDeps:
         apm_deps = content["dependencies"]["apm"]
         assert {"git": "parent", "path": "plugins/jira"} in apm_deps
         assert {"name": "prodsec", "marketplace": "prodsec-skills"} in apm_deps
+
+
+class TestSynthesizePluginJsonFromMarketplace:
+    """Synthesize plugin.json from marketplace.json for bare plugin dirs."""
+
+    def test_creates_plugin_json_with_lsp_servers(self, tmp_path):
+        _make_marketplace_repo(tmp_path, plugins=[
+            {
+                "name": "gopls-lsp",
+                "description": "Go language server",
+                "version": "1.0.0",
+                "source": "./plugins/gopls-lsp",
+                "lspServers": {
+                    "gopls": {
+                        "command": "gopls",
+                        "extensionToLanguage": {".go": "go"},
+                    }
+                },
+            },
+        ])
+        plugin_dir = tmp_path / "plugins" / "gopls-lsp"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "README.md").write_text("# gopls")
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is True
+
+        pj = json.loads((plugin_dir / "plugin.json").read_text())
+        assert pj["name"] == "gopls-lsp"
+        assert pj["description"] == "Go language server"
+        assert "gopls" in pj["lspServers"]
+
+    def test_skips_when_plugin_json_exists(self, tmp_path):
+        _make_marketplace_repo(tmp_path)
+        plugin_dir = tmp_path / "plugins" / "jira"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "plugin.json").write_text('{"name": "jira"}')
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is False
+
+    def test_skips_when_apm_yml_exists(self, tmp_path):
+        _make_marketplace_repo(tmp_path)
+        plugin_dir = tmp_path / "plugins" / "jira"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "apm.yml").write_text("name: jira")
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is False
+
+    def test_skips_when_skill_md_exists(self, tmp_path):
+        _make_marketplace_repo(tmp_path)
+        plugin_dir = tmp_path / "plugins" / "jira"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "SKILL.md").write_text("# Skill")
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is False
+
+    def test_skips_when_claude_plugin_dir_exists(self, tmp_path):
+        _make_marketplace_repo(tmp_path)
+        plugin_dir = tmp_path / "plugins" / "jira"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / ".claude-plugin").mkdir()
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is False
+
+    def test_returns_false_no_marketplace(self, tmp_path):
+        plugin_dir = tmp_path / "plugins" / "unknown"
+        plugin_dir.mkdir(parents=True)
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is False
+
+    def test_returns_false_plugin_not_in_manifest(self, tmp_path):
+        _make_marketplace_repo(tmp_path)
+        plugin_dir = tmp_path / "plugins" / "nonexistent"
+        plugin_dir.mkdir(parents=True)
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is False
+
+    def test_matches_by_source_dir_name(self, tmp_path):
+        """Plugin source dir name differs from plugin name."""
+        _make_marketplace_repo(tmp_path, plugins=[
+            {
+                "name": "operator-dashboard",
+                "source": "./plugins/ai-operator-dashboard-generator",
+                "version": "0.0.1",
+                "description": "Dashboard gen",
+            },
+        ])
+        plugin_dir = tmp_path / "plugins" / "ai-operator-dashboard-generator"
+        plugin_dir.mkdir(parents=True)
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is True
+        pj = json.loads((plugin_dir / "plugin.json").read_text())
+        assert pj["name"] == "operator-dashboard"
+
+    def test_forwards_mcp_servers(self, tmp_path):
+        _make_marketplace_repo(tmp_path, plugins=[
+            {
+                "name": "my-mcp",
+                "source": "./plugins/my-mcp",
+                "version": "1.0.0",
+                "mcpServers": {
+                    "my-server": {"command": "my-server-bin"}
+                },
+            },
+        ])
+        plugin_dir = tmp_path / "plugins" / "my-mcp"
+        plugin_dir.mkdir(parents=True)
+
+        synthesize_plugin_json_from_marketplace(plugin_dir)
+        pj = json.loads((plugin_dir / "plugin.json").read_text())
+        assert "my-server" in pj["mcpServers"]
+
+    def test_skips_dict_source_entries(self, tmp_path):
+        """Plugin entries with dict source (external repo) are skipped during matching."""
+        _make_marketplace_repo(tmp_path, plugins=[
+            {"name": "ext-plugin", "source": {"git": "https://github.com/other/repo"}},
+            {"name": "local-plugin", "source": "./plugins/local-plugin", "version": "1.0.0"},
+        ])
+        plugin_dir = tmp_path / "plugins" / "local-plugin"
+        plugin_dir.mkdir(parents=True)
+
+        assert synthesize_plugin_json_from_marketplace(plugin_dir) is True
+        pj = json.loads((plugin_dir / "plugin.json").read_text())
+        assert pj["name"] == "local-plugin"
+
+    def test_forwards_dependencies(self, tmp_path):
+        _make_marketplace_repo(tmp_path, plugins=[
+            {
+                "name": "bundle",
+                "source": "./plugins/bundle",
+                "version": "1.0.0",
+                "dependencies": [
+                    {"name": "jira", "version": "^0.5.0"},
+                ],
+            },
+        ])
+        plugin_dir = tmp_path / "plugins" / "bundle"
+        plugin_dir.mkdir(parents=True)
+
+        synthesize_plugin_json_from_marketplace(plugin_dir)
+        pj = json.loads((plugin_dir / "plugin.json").read_text())
+        assert pj["dependencies"] == [{"name": "jira", "version": "^0.5.0"}]

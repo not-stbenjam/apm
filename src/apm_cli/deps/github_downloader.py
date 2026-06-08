@@ -1465,6 +1465,13 @@ class GitHubPackageDownloader:
             if temp_dir:
                 _rmtree(temp_dir)
 
+        # If the plugin dir has no package signals but the parent repo's
+        # marketplace.json has metadata for it, synthesise a plugin.json
+        # so detect_package_type classifies it as MARKETPLACE_PLUGIN.
+        from .plugin_parser import synthesize_plugin_json_from_marketplace
+
+        synthesize_plugin_json_from_marketplace(target_path)
+
         # Validate the extracted package (after temp dir is cleaned up)
         validation_result = validate_apm_package(target_path)
         if not validation_result.is_valid:
